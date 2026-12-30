@@ -79,7 +79,7 @@ def delete_category(category_id: int, db: Session = Depends(get_db)):
         raise HTTPException(status_code=404, detail="Category not found")
     return {"message": "Category deleted successfully"}
 
-@app.get("/list_categories")
+@app.get("/categories")
 def list_categories(db: Session = Depends(get_db)):
     query = text("select * from category order by category_id")
     result = db.execute(query)
@@ -111,3 +111,93 @@ def create_product(product: ProductCreate, db: Session = Depends(get_db)):
     result = db.execute(query, product.model_dump())
     db.commit()
     return {"product_id": result.scalar()}
+
+
+@app.get("/products/{product_id}")
+def get_product(product_id:int,db: Session = Depends(get_db)):
+    query = text("select * from product where product_id = :product_id")
+    result = db.execute(query, {"product_id": product_id})
+    row = result.mappings().first()
+    if row is None:
+        raise HTTPException(status_code=404, detail="Product not found")
+    return row
+
+@app.put("/products/{product_id}")
+def update_product(product_id: int, product: ProductCreate, db: Session = Depends(get_db)):
+    query = text(
+        "UPDATE product SET name = :name, price = :price, seller_id = :seller_id, category_id = :category_id, updated_at=now() WHERE product_id = :product_id"
+    )
+    result = db.execute(query, {**product.model_dump(), "product_id": product_id})
+    db.commit()
+    if result.rowcount == 0:
+        raise HTTPException(status_code=404, detail="Product not found")
+    return {"message": "Product updated successfully"}
+
+@app.delete("/products/{product_id}")
+def delete_product(product_id: int, db: Session = Depends(get_db)):
+    query = text("DELETE FROM product WHERE product_id = :product_id")
+    result = db.execute(query, {"product_id": product_id})
+    db.commit()
+    if result.rowcount == 0:
+        raise HTTPException(status_code=404, detail="Product not found")
+    return {"message": "Product deleted successfully"}
+
+class StockMovement(BaseModel):
+    Quantity_Change: int
+    Change_Reason: str
+
+@app.get("/stock_movement")
+def list_stock_movement(db: Session = Depends(get_db)):
+    query = text("select * from stock_movement order by change_id")
+    result = db.execute(query)
+    row = result.mappings().all()
+    return row
+
+class StockMovement(BaseModel):
+    quantity_change: int
+    change_reason: str
+
+
+@app.post("/stock_movement/{product_id}", status_code=201)
+def post_stock_movement(product_id: int, stockmovement: StockMovement, db: Session = Depends(get_db)):
+    # 1. Get the product's current stock and lock the row
+    product_query = text("SELECT stock FROM product WHERE product_id = :product_id FOR UPDATE")
+    row = db.execute(product_query, {"product_id": product_id}).mappings().first()
+    if row is None:
+        raise HTTPException(status_code=404, detail="Product not found")
+
+    # 2. Work out the new stock and check it
+    new_stock = row["stock"] + stockmovement.quantity_change
+    if new_stock < 0:
+        raise HTTPException(status_code=409, detail="Not enough stock")
+
+    # 3. Update the product
+    update_query = text("UPDATE product SET stock = :new_stock WHERE product_id = :product_id")
+    db.execute(update_query, {"new_stock": new_stock, "product_id": product_id})
+
+    # 4. Save the history
+    movement_query = text(
+        "INSERT INTO stock_movement (product_id, quantity_change, change_reason) "
+        "VALUES (:product_id, :quantity_change, :change_reason) "
+        "RETURNING change_id"
+    )
+    movement_result = db.execute(
+        movement_query, {**stockmovement.model_dump(), "product_id": product_id}
+    )
+    change_id = movement_result.scalar()
+
+    # 5. Save both changes together
+    db.commit()
+    return {"change_id": change_id, "stock": new_stock}
+
+@app.get("/stock_movement/{product_id}")
+def get_product_history(product_id:int, db: Session = Depends(get_db)):
+    query = text("select * from product where product_id=:product_id")
+    result = db.execute(query,{"product_id": product_id})
+    row = result.mappings().first()
+    if row is None:
+        raise HTTPException(status_code=404, detail="Product not found")
+    query = text("select * from stock_movement where product_id=:product_id ORDER BY change_id DESC")
+    result = db.execute(query,{"product_id": product_id})
+    row = result.mappings().all()
+    return row

@@ -142,9 +142,11 @@ def delete_product(product_id: int, db: Session = Depends(get_db)):
         raise HTTPException(status_code=404, detail="Product not found")
     return {"message": "Product deleted successfully"}
 
+
 class StockMovement(BaseModel):
-    Quantity_Change: int
-    Change_Reason: str
+    quantity_change: int
+    change_reason: str
+
 
 @app.get("/stock_movement")
 def list_stock_movement(db: Session = Depends(get_db)):
@@ -152,10 +154,6 @@ def list_stock_movement(db: Session = Depends(get_db)):
     result = db.execute(query)
     row = result.mappings().all()
     return row
-
-class StockMovement(BaseModel):
-    quantity_change: int
-    change_reason: str
 
 
 @app.post("/stock_movement/{product_id}", status_code=201)
